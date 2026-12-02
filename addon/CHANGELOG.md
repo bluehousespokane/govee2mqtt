@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.02-h7105.28
+
+- Preserve H7129 night-light state when AWS IoT updates omit the light toggle.
+- Keep the purifier light unknown until a source reports its night-light state.
+
 ## 2026.12.02-h7105.27
 
 - Parse H7129 work modes from the nested Platform API structure.
