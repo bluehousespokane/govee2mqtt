@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.02-h7105.25
+
+- Advertise H7129 fan speed and preset controls without unsupported oscillation.
+- Do not invent a gear speed when the purifier omits its speed value.
+
 ## 2026.12.02-h7105.24
 
 - Add H7129 purifier fan controls for power, three speeds, Auto, Sleep, and Turbo.

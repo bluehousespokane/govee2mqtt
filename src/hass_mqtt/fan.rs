@@ -23,8 +23,10 @@ pub struct FanConfig {
     pub preset_mode_command_topic: String,
     pub preset_mode_state_topic: String,
     pub preset_modes: Vec<String>,
-    pub oscillation_command_topic: String,
-    pub oscillation_state_topic: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oscillation_command_topic: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oscillation_state_topic: Option<String>,
     pub payload_on: String,
     pub payload_off: String,
     pub payload_oscillation_on: String,
@@ -70,8 +72,8 @@ impl H7105Fan {
                     .into_iter()
                     .map(|mode| mode.name().to_string())
                     .collect(),
-                oscillation_command_topic: topic(device, "oscillation/command"),
-                oscillation_state_topic: topic(device, "oscillation/state"),
+                oscillation_command_topic: Some(topic(device, "oscillation/command")),
+                oscillation_state_topic: Some(topic(device, "oscillation/state")),
                 payload_on: "ON".to_string(),
                 payload_off: "OFF".to_string(),
                 payload_oscillation_on: "ON".to_string(),
@@ -140,8 +142,8 @@ impl H7129Fan {
                 preset_mode_command_topic: fan_topic("preset/command"),
                 preset_mode_state_topic: fan_topic("preset/state"),
                 preset_modes,
-                oscillation_command_topic: fan_topic("unsupported/oscillation"),
-                oscillation_state_topic: fan_topic("unsupported/oscillation/state"),
+                oscillation_command_topic: None,
+                oscillation_state_topic: None,
                 payload_on: "ON".to_string(),
                 payload_off: "OFF".to_string(),
                 payload_oscillation_on: "ON".to_string(),
@@ -192,13 +194,16 @@ impl EntityInstance for H7129Fan {
             .and_then(|value| value.as_i64())
         {
             if work_mode == 1 {
-                let speed = mode
+                if let Some(speed) = mode
                     .and_then(|value| value.get("modeValue"))
                     .and_then(|value| value.as_i64())
-                    .unwrap_or(1);
-                client
-                    .publish(&self.config.percentage_state_topic, speed.to_string())
-                    .await?;
+                {
+                    if (1..=3).contains(&speed) {
+                        client
+                            .publish(&self.config.percentage_state_topic, speed.to_string())
+                            .await?;
+                    }
+                }
                 client
                     .publish(&self.config.preset_mode_state_topic, "")
                     .await?;
