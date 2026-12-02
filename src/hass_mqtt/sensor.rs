@@ -230,6 +230,7 @@ impl CapabilitySensor {
         let unit_of_measurement = match instance.instance.as_str() {
             "sensorTemperature" => Some(state.get_temperature_scale().await.unit_of_measurement()),
             "sensorHumidity" => Some("%"),
+            "filterLifeTime" => Some("%"),
             _ => None,
         };
 
@@ -327,6 +328,11 @@ impl EntityInstance for CapabilitySensor {
                         None => "".to_string(),
                     }
                 }
+                "airQuality" | "filterLifeTime" => cap
+                    .state
+                    .pointer("/value")
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| "".to_string()),
                 _ => cap.state.to_string(),
             };
 

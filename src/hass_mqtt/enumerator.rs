@@ -3,14 +3,14 @@ use crate::hass_mqtt::button::ButtonConfig;
 use crate::hass_mqtt::climate::TargetTemperatureEntity;
 use crate::hass_mqtt::fan::{
     H7105AutoNumber, H7105AutoOscillationSpeed, H7105AutoSwitch, H7105CustomSensor, H7105Fan,
-    H7105OscillationAngle, H7105OscillationSpeed, H7105OscillationSymmetric,
+    H7105OscillationAngle, H7105OscillationSpeed, H7105OscillationSymmetric, H7129Fan,
 };
 use crate::hass_mqtt::humidifier::Humidifier;
 use crate::hass_mqtt::instance::EntityList;
 use crate::hass_mqtt::light::DeviceLight;
 use crate::hass_mqtt::number::WorkModeNumber;
 use crate::hass_mqtt::scene::SceneConfig;
-use crate::hass_mqtt::select::{SceneModeSelect, WorkModeSelect};
+use crate::hass_mqtt::select::{H7129NightlightSceneSelect, SceneModeSelect, WorkModeSelect};
 use crate::hass_mqtt::sensor::{
     CapabilitySensor, DeviceStatusDiagnostic, GlobalFixedDiagnostic, H5086Measurement,
 };
@@ -179,6 +179,11 @@ pub async fn enumerate_entities_for_device(
         for entity in H7105CustomSensor::all(d, state) {
             entities.add(entity);
         }
+    }
+
+    if d.sku == "H7129" {
+        entities.add(H7129Fan::new(d, state)?);
+        entities.add(H7129NightlightSceneSelect::new(d, state)?);
     }
 
     if d.sku == "H5086" {

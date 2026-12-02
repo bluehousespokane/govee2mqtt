@@ -87,6 +87,230 @@ impl H7105Fan {
     }
 }
 
+/// Native Home Assistant fan control for the H7129 purifier.
+/// The capability mapping follows fleshinachair/govee2mqtt-revived at
+/// 75510474fc0721ba980d328359bfa97a39dac400.
+/// Its work-mode commands use the Platform API and must not share the H7105
+/// command routes, which encode proprietary BLE packets.
+#[derive(Clone)]
+pub struct H7129Fan {
+    config: FanConfig,
+    device_id: String,
+    state: StateHandle,
+}
+
+impl H7129Fan {
+    pub fn new(device: &ServiceDevice, state: &StateHandle) -> anyhow::Result<Self> {
+        let info = device
+            .http_device_info
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("H7129 Platform API metadata is not available"))?;
+        let modes = info
+            .capability_by_instance("workMode")
+            .and_then(|cap| cap.parameters.as_ref())
+            .and_then(|parameters| match parameters {
+                crate::platform_api::DeviceParameters::Enum { options } => Some(options),
+                _ => None,
+            })
+            .ok_or_else(|| anyhow::anyhow!("H7129 workMode options are unavailable"))?;
+        let preset_modes = modes
+            .iter()
+            .filter(|mode| !mode.name.eq_ignore_ascii_case("gearMode"))
+            .map(|mode| mode.name.to_ascii_lowercase())
+            .collect::<Vec<_>>();
+        let id = topic_safe_id(device);
+        let fan_topic = |suffix: &str| format!("gv2mqtt/h7129/fan/{id}/{suffix}");
+
+        Ok(Self {
+            config: FanConfig {
+                base: EntityConfig {
+                    availability_topic: availability_topic(),
+                    name: None,
+                    device_class: None,
+                    origin: Origin::default(),
+                    device: Device::for_device(device),
+                    unique_id: format!("gv2mqtt-{id}-h7129-fan"),
+                    entity_category: None,
+                    icon: Some("mdi:fan".to_string()),
+                },
+                command_topic: fan_topic("command"),
+                state_topic: fan_topic("state"),
+                percentage_command_topic: fan_topic("speed/command"),
+                percentage_state_topic: fan_topic("speed/state"),
+                preset_mode_command_topic: fan_topic("preset/command"),
+                preset_mode_state_topic: fan_topic("preset/state"),
+                preset_modes,
+                oscillation_command_topic: fan_topic("unsupported/oscillation"),
+                oscillation_state_topic: fan_topic("unsupported/oscillation/state"),
+                payload_on: "ON".to_string(),
+                payload_off: "OFF".to_string(),
+                payload_oscillation_on: "ON".to_string(),
+                payload_oscillation_off: "OFF".to_string(),
+                payload_available: "online".to_string(),
+                speed_range_min: 1,
+                speed_range_max: 3,
+                optimistic: false,
+            },
+            device_id: device.id.clone(),
+            state: state.clone(),
+        })
+    }
+
+    fn power_topic(&self) -> &str {
+        &self.config.state_topic
+    }
+}
+
+#[async_trait]
+impl EntityInstance for H7129Fan {
+    async fn publish_config(&self, state: &StateHandle, client: &HassClient) -> anyhow::Result<()> {
+        publish_entity_config("fan", state, client, &self.config.base, &self.config).await
+    }
+
+    async fn notify_state(&self, client: &HassClient) -> anyhow::Result<()> {
+        let device = self
+            .state
+            .device_by_id(&self.device_id)
+            .await
+            .expect("device to exist");
+        let Some(on) = device
+            .get_state_capability_by_instance("powerSwitch")
+            .and_then(|cap| cap.state.pointer("/value"))
+            .and_then(|value| value.as_u64())
+            .map(|value| value != 0)
+        else {
+            return Ok(());
+        };
+        client
+            .publish(self.power_topic(), if on { "ON" } else { "OFF" })
+            .await?;
+        let mode = device
+            .get_state_capability_by_instance("workMode")
+            .and_then(|cap| cap.state.pointer("/value"));
+        if let Some(work_mode) = mode
+            .and_then(|value| value.get("workMode"))
+            .and_then(|value| value.as_i64())
+        {
+            if work_mode == 1 {
+                let speed = mode
+                    .and_then(|value| value.get("modeValue"))
+                    .and_then(|value| value.as_i64())
+                    .unwrap_or(1);
+                client
+                    .publish(&self.config.percentage_state_topic, speed.to_string())
+                    .await?;
+                client
+                    .publish(&self.config.preset_mode_state_topic, "")
+                    .await?;
+            } else if let Some(name) = device
+                .get_capability_by_instance("workMode")
+                .and_then(|cap| cap.parameters.as_ref())
+                .and_then(|parameters| match parameters {
+                    crate::platform_api::DeviceParameters::Enum { options } => Some(options),
+                    _ => None,
+                })
+                .and_then(|options| {
+                    options
+                        .iter()
+                        .find(|option| option.value.as_i64() == Some(work_mode))
+                })
+            {
+                client
+                    .publish(
+                        &self.config.preset_mode_state_topic,
+                        name.name.to_ascii_lowercase(),
+                    )
+                    .await?;
+                client
+                    .publish(&self.config.percentage_state_topic, "0")
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub async fn mqtt_h7129_power(
+    Payload(payload): Payload<String>,
+    Params(FanId { id }): Params<FanId>,
+    State(state): State<StateHandle>,
+) -> anyhow::Result<()> {
+    let device = state.resolve_device_for_control(&id).await?;
+    anyhow::ensure!(
+        device.sku == "H7129",
+        "H7129 fan route received {}",
+        device.sku
+    );
+    let on = match payload.as_str() {
+        "ON" => true,
+        "OFF" => false,
+        _ => anyhow::bail!("invalid purifier power payload {payload:?}"),
+    };
+    state.device_power_on(&device, on).await?;
+    state.poll_iot_api(&device).await?;
+    Ok(())
+}
+
+pub async fn mqtt_h7129_speed(
+    Payload(payload): Payload<String>,
+    Params(FanId { id }): Params<FanId>,
+    State(state): State<StateHandle>,
+) -> anyhow::Result<()> {
+    let device = state.resolve_device_for_control(&id).await?;
+    anyhow::ensure!(
+        device.sku == "H7129",
+        "H7129 fan route received {}",
+        device.sku
+    );
+    let mode_value = h7129_speed_level(payload.parse()?)?;
+    state
+        .humidifier_set_parameter(&device, 1, mode_value)
+        .await?;
+    state.poll_iot_api(&device).await?;
+    Ok(())
+}
+
+fn h7129_speed_level(value: i64) -> anyhow::Result<i64> {
+    anyhow::ensure!((1..=3).contains(&value), "invalid H7129 fan speed {value}");
+    Ok(value)
+}
+
+pub async fn mqtt_h7129_preset(
+    Payload(payload): Payload<String>,
+    Params(FanId { id }): Params<FanId>,
+    State(state): State<StateHandle>,
+) -> anyhow::Result<()> {
+    let device = state.resolve_device_for_control(&id).await?;
+    anyhow::ensure!(
+        device.sku == "H7129",
+        "H7129 fan route received {}",
+        device.sku
+    );
+    let option = device
+        .get_capability_by_instance("workMode")
+        .and_then(|cap| cap.parameters.as_ref())
+        .and_then(|parameters| match parameters {
+            crate::platform_api::DeviceParameters::Enum { options } => Some(options),
+            _ => None,
+        })
+        .and_then(|options| {
+            options.iter().find(|option| {
+                option.name.eq_ignore_ascii_case(&payload)
+                    && !option.name.eq_ignore_ascii_case("gearMode")
+            })
+        })
+        .ok_or_else(|| anyhow::anyhow!("unsupported H7129 preset {payload:?}"))?;
+    let work_mode = option
+        .value
+        .as_i64()
+        .ok_or_else(|| anyhow::anyhow!("invalid H7129 preset value"))?;
+    state
+        .humidifier_set_parameter(&device, work_mode, 0)
+        .await?;
+    state.poll_iot_api(&device).await?;
+    Ok(())
+}
+
 #[async_trait]
 impl EntityInstance for H7105Fan {
     async fn publish_config(&self, state: &StateHandle, client: &HassClient) -> anyhow::Result<()> {
@@ -992,5 +1216,14 @@ mod test {
         assert_eq!(parse_h7105_whole_number("25").unwrap(), 25);
         assert_eq!(parse_h7105_whole_number("25.0").unwrap(), 25);
         assert!(parse_h7105_whole_number("25.5").is_err());
+    }
+
+    #[test]
+    fn h7129_speed_accepts_only_three_platform_gear_levels() {
+        assert_eq!(h7129_speed_level(1).unwrap(), 1);
+        assert_eq!(h7129_speed_level(2).unwrap(), 2);
+        assert_eq!(h7129_speed_level(3).unwrap(), 3);
+        assert!(h7129_speed_level(0).is_err());
+        assert!(h7129_speed_level(4).is_err());
     }
 }

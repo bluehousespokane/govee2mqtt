@@ -105,6 +105,106 @@ pub struct SceneModeSelect {
     state: StateHandle,
 }
 
+#[derive(Clone)]
+pub struct H7129NightlightSceneSelect {
+    select: SelectConfig,
+    device_id: String,
+    state: StateHandle,
+}
+
+impl H7129NightlightSceneSelect {
+    pub fn new(device: &ServiceDevice, state: &StateHandle) -> anyhow::Result<Self> {
+        let capability = device
+            .get_capability_by_instance("nightlightScene")
+            .ok_or_else(|| anyhow::anyhow!("H7129 nightlightScene capability is unavailable"))?;
+        let options = match capability.parameters.as_ref() {
+            Some(crate::platform_api::DeviceParameters::Enum { options }) => options,
+            _ => anyhow::bail!("H7129 nightlightScene options are unavailable"),
+        };
+        let id = topic_safe_id(device);
+        Ok(Self {
+            select: SelectConfig {
+                base: EntityConfig {
+                    availability_topic: availability_topic(),
+                    name: Some("Night Light Scene".to_string()),
+                    device_class: None,
+                    origin: Origin::default(),
+                    device: Device::for_device(device),
+                    unique_id: format!("gv2mqtt-{id}-nightlight-scene"),
+                    entity_category: None,
+                    icon: Some("mdi:lightbulb-night".to_string()),
+                },
+                command_topic: format!("gv2mqtt/h7129/{id}/nightlight-scene/command"),
+                state_topic: format!("gv2mqtt/h7129/{id}/nightlight-scene/state"),
+                options: options.iter().map(|option| option.name.clone()).collect(),
+            },
+            device_id: device.id.clone(),
+            state: state.clone(),
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl EntityInstance for H7129NightlightSceneSelect {
+    async fn publish_config(&self, state: &StateHandle, client: &HassClient) -> anyhow::Result<()> {
+        self.select.publish(state, client).await
+    }
+
+    async fn notify_state(&self, client: &HassClient) -> anyhow::Result<()> {
+        let device = self
+            .state
+            .device_by_id(&self.device_id)
+            .await
+            .expect("device to exist");
+        if let Some(value) = device
+            .get_state_capability_by_instance("nightlightScene")
+            .and_then(|cap| cap.state.pointer("/value"))
+            .and_then(|value| value.as_i64())
+        {
+            if let Some(option) = device
+                .get_capability_by_instance("nightlightScene")
+                .and_then(|cap| cap.parameters.as_ref())
+                .and_then(|parameters| match parameters {
+                    crate::platform_api::DeviceParameters::Enum { options } => Some(options),
+                    _ => None,
+                })
+                .and_then(|options| {
+                    options
+                        .iter()
+                        .find(|option| option.value.as_i64() == Some(value))
+                })
+            {
+                client
+                    .publish(&self.select.state_topic, &option.name)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub async fn mqtt_h7129_nightlight_scene(
+    Payload(scene): Payload<String>,
+    Params(IdParameter { id }): Params<IdParameter>,
+    State(state): State<StateHandle>,
+) -> anyhow::Result<()> {
+    let device = state.resolve_device_for_control(&id).await?;
+    anyhow::ensure!(
+        device.sku == "H7129",
+        "H7129 scene route received {}",
+        device.sku
+    );
+    let capability = device
+        .get_capability_by_instance("nightlightScene")
+        .ok_or_else(|| anyhow::anyhow!("H7129 nightlightScene capability is unavailable"))?;
+    let value = capability
+        .enum_parameter_by_name(&scene)
+        .ok_or_else(|| anyhow::anyhow!("unknown H7129 nightlight scene {scene:?}"))?;
+    state.device_control(&device, capability, value).await?;
+    state.poll_iot_api(&device).await?;
+    Ok(())
+}
+
 impl SceneModeSelect {
     pub async fn new(device: &ServiceDevice, state: &StateHandle) -> anyhow::Result<Option<Self>> {
         let scenes = state.device_list_scenes(device).await?;
