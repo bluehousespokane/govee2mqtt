@@ -344,12 +344,12 @@ impl EntityInstance for H7105Fan {
                 .publish(&self.config.preset_mode_state_topic, mode.name())
                 .await?;
         }
-        if let Some(oscillating) = fan.oscillating {
+        if let (Some(oscillating), Some(topic)) = (
+            fan.oscillating,
+            self.config.oscillation_state_topic.as_deref(),
+        ) {
             client
-                .publish(
-                    &self.config.oscillation_state_topic,
-                    if oscillating { "ON" } else { "OFF" },
-                )
+                .publish(topic, if oscillating { "ON" } else { "OFF" })
                 .await?;
         }
         Ok(())
