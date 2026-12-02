@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.02-h7105.29
+
+- Decode H5086 power readings from firmware that sends a zero trailer on AA 19 reports.
+
 ## 2026.12.02-h7105.28
 
 - Preserve H7129 night-light state when AWS IoT updates omit the light toggle.
