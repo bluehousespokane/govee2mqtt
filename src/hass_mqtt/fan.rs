@@ -5,6 +5,7 @@ use crate::hass_mqtt::number::NumberConfig;
 use crate::hass_mqtt::select::SelectConfig;
 use crate::hass_mqtt::sensor::SensorConfig;
 use crate::hass_mqtt::switch::SwitchConfig;
+use crate::hass_mqtt::work_mode::ParsedWorkMode;
 use crate::service::device::Device as ServiceDevice;
 use crate::service::hass::{availability_topic, topic_safe_id, HassClient};
 use crate::service::state::StateHandle;
@@ -102,28 +103,27 @@ pub struct H7129Fan {
 }
 
 impl H7129Fan {
-    pub fn new(device: &ServiceDevice, state: &StateHandle) -> anyhow::Result<Self> {
-        let info = device
-            .http_device_info
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("H7129 Platform API metadata is not available"))?;
-        let modes = info
-            .capability_by_instance("workMode")
-            .and_then(|cap| cap.parameters.as_ref())
-            .and_then(|parameters| match parameters {
-                crate::platform_api::DeviceParameters::Enum { options } => Some(options),
-                _ => None,
-            })
-            .ok_or_else(|| anyhow::anyhow!("H7129 workMode options are unavailable"))?;
-        let preset_modes = modes
-            .iter()
-            .filter(|mode| !mode.name.eq_ignore_ascii_case("gearMode"))
-            .map(|mode| mode.name.to_ascii_lowercase())
-            .collect::<Vec<_>>();
+    pub fn new(device: &ServiceDevice, state: &StateHandle) -> Self {
+        // workMode is a STRUCT capability on the H7129. Parse its nested
+        // workMode ENUM with the shared parser instead of expecting the whole
+        // capability parameters to be a flat ENUM. If Govee omits the options,
+        // keep power and speed control available without taking down MQTT.
+        let preset_modes = match ParsedWorkMode::with_device(device) {
+            Ok(modes) => modes
+                .modes
+                .values()
+                .filter(|mode| !mode.name.eq_ignore_ascii_case("gearMode"))
+                .map(|mode| mode.name.to_ascii_lowercase())
+                .collect::<Vec<_>>(),
+            Err(err) => {
+                log::warn!("H7129 fan presets unavailable: {err:#}");
+                Vec::new()
+            }
+        };
         let id = topic_safe_id(device);
         let fan_topic = |suffix: &str| format!("gv2mqtt/h7129/fan/{id}/{suffix}");
 
-        Ok(Self {
+        Self {
             config: FanConfig {
                 base: EntityConfig {
                     availability_topic: availability_topic(),
@@ -155,7 +155,7 @@ impl H7129Fan {
             },
             device_id: device.id.clone(),
             state: state.clone(),
-        })
+        }
     }
 
     fn power_topic(&self) -> &str {
@@ -207,24 +207,18 @@ impl EntityInstance for H7129Fan {
                 client
                     .publish(&self.config.preset_mode_state_topic, "")
                     .await?;
-            } else if let Some(name) = device
-                .get_capability_by_instance("workMode")
-                .and_then(|cap| cap.parameters.as_ref())
-                .and_then(|parameters| match parameters {
-                    crate::platform_api::DeviceParameters::Enum { options } => Some(options),
-                    _ => None,
-                })
-                .and_then(|options| {
-                    options
-                        .iter()
-                        .find(|option| option.value.as_i64() == Some(work_mode))
+            } else if let Some(name) = ParsedWorkMode::with_device(&device)
+                .ok()
+                .and_then(|modes| {
+                    modes
+                        .modes
+                        .values()
+                        .find(|mode| mode.value.as_i64() == Some(work_mode))
+                        .map(|mode| mode.name.to_ascii_lowercase())
                 })
             {
                 client
-                    .publish(
-                        &self.config.preset_mode_state_topic,
-                        name.name.to_ascii_lowercase(),
-                    )
+                    .publish(&self.config.preset_mode_state_topic, name)
                     .await?;
                 client
                     .publish(&self.config.percentage_state_topic, "0")
@@ -291,21 +285,16 @@ pub async fn mqtt_h7129_preset(
         "H7129 fan route received {}",
         device.sku
     );
-    let option = device
-        .get_capability_by_instance("workMode")
-        .and_then(|cap| cap.parameters.as_ref())
-        .and_then(|parameters| match parameters {
-            crate::platform_api::DeviceParameters::Enum { options } => Some(options),
-            _ => None,
-        })
-        .and_then(|options| {
-            options.iter().find(|option| {
-                option.name.eq_ignore_ascii_case(&payload)
-                    && !option.name.eq_ignore_ascii_case("gearMode")
-            })
+    let modes = ParsedWorkMode::with_device(&device)?;
+    let work_mode = modes
+        .modes
+        .values()
+        .find(|mode| {
+            mode.name.eq_ignore_ascii_case(&payload)
+                && !mode.name.eq_ignore_ascii_case("gearMode")
         })
         .ok_or_else(|| anyhow::anyhow!("unsupported H7129 preset {payload:?}"))?;
-    let work_mode = option
+    let work_mode = work_mode
         .value
         .as_i64()
         .ok_or_else(|| anyhow::anyhow!("invalid H7129 preset value"))?;

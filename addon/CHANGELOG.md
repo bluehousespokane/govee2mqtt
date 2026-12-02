@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.02-h7105.27
+
+- Parse H7129 work modes from the nested Platform API structure.
+- Keep purifier power and speed available when work-mode options are missing.
+
 ## 2026.12.02-h7105.26
 
 - Keep H7105 oscillation state publication compatible with optional fan fields.

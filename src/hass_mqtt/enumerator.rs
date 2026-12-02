@@ -182,7 +182,7 @@ pub async fn enumerate_entities_for_device(
     }
 
     if d.sku == "H7129" {
-        entities.add(H7129Fan::new(d, state)?);
+        entities.add(H7129Fan::new(d, state));
         entities.add(H7129NightlightSceneSelect::new(d, state)?);
     }
 
