@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.03-h7105.31
+
+- Keep the addon release formatter check passing.
+- Show the primary LAN or cloud transport in each Govee device's model name.
+- Preserve the unmodified SKU as Home Assistant's model ID.
+
 ## 2026.12.03-h7105.30
 
 - Show the primary LAN or cloud transport in each Govee device's model name.

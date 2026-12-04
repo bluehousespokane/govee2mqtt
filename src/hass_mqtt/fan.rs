@@ -207,16 +207,13 @@ impl EntityInstance for H7129Fan {
                 client
                     .publish(&self.config.preset_mode_state_topic, "")
                     .await?;
-            } else if let Some(name) = ParsedWorkMode::with_device(&device)
-                .ok()
-                .and_then(|modes| {
-                    modes
-                        .modes
-                        .values()
-                        .find(|mode| mode.value.as_i64() == Some(work_mode))
-                        .map(|mode| mode.name.to_ascii_lowercase())
-                })
-            {
+            } else if let Some(name) = ParsedWorkMode::with_device(&device).ok().and_then(|modes| {
+                modes
+                    .modes
+                    .values()
+                    .find(|mode| mode.value.as_i64() == Some(work_mode))
+                    .map(|mode| mode.name.to_ascii_lowercase())
+            }) {
                 client
                     .publish(&self.config.preset_mode_state_topic, name)
                     .await?;
@@ -290,8 +287,7 @@ pub async fn mqtt_h7129_preset(
         .modes
         .values()
         .find(|mode| {
-            mode.name.eq_ignore_ascii_case(&payload)
-                && !mode.name.eq_ignore_ascii_case("gearMode")
+            mode.name.eq_ignore_ascii_case(&payload) && !mode.name.eq_ignore_ascii_case("gearMode")
         })
         .ok_or_else(|| anyhow::anyhow!("unsupported H7129 preset {payload:?}"))?;
     let work_mode = work_mode
