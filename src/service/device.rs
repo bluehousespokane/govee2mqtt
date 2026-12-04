@@ -306,10 +306,12 @@ impl Device {
         self.humidifier_param_by_mode.insert(mode, param);
     }
 
-    /// Update the LAN device information
-    pub fn set_lan_device(&mut self, device: LanDevice) {
+    /// Update LAN information and report whether this is the first LAN discovery.
+    pub fn set_lan_device(&mut self, device: LanDevice) -> bool {
+        let transport_changed = self.lan_device.is_none();
         self.lan_device.replace(device);
         self.last_lan_device_update.replace(Utc::now());
+        transport_changed
     }
 
     /// Update the LAN device status information
@@ -730,6 +732,23 @@ mod test {
 
         let device = Device::new("H6127", "ce");
         assert_eq!(device.name(), "H6127_CE");
+    }
+
+    #[test]
+    fn lan_discovery_reports_transport_change_once() {
+        let mut device = Device::new("H60A1", "01:02:03:04:05:06");
+        let discovered = LanDevice {
+            ip: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            device: device.id.clone(),
+            sku: device.sku.clone(),
+            ble_version_hard: String::new(),
+            ble_version_soft: String::new(),
+            wifi_version_hard: String::new(),
+            wifi_version_soft: String::new(),
+        };
+
+        assert!(device.set_lan_device(discovered.clone()));
+        assert!(!device.set_lan_device(discovered));
     }
 
     #[test]

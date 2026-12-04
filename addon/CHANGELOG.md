@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.03-h7105.33
+
+- Republish Home Assistant device metadata when LAN discovery changes a device's transport label.
+
 ## 2026.12.03-h7105.32
 
 - Route H60A1 lights without a discovered LAN endpoint through the Platform API.

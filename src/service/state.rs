@@ -857,6 +857,22 @@ impl State {
 
         Ok(())
     }
+
+    pub async fn notify_of_device_metadata_change(
+        self: &Arc<Self>,
+        device_id: &str,
+    ) -> anyhow::Result<()> {
+        let Some(canonical_device) = self.device_by_id(device_id).await else {
+            anyhow::bail!("cannot find device {device_id}!?");
+        };
+
+        if let Some(hass) = self.get_hass_client().await {
+            hass.advise_hass_of_device_metadata(&canonical_device, self)
+                .await?;
+        }
+
+        Ok(())
+    }
 }
 
 pub fn sort_and_dedup_scenes(mut scenes: Vec<String>) -> Vec<String> {

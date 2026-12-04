@@ -239,6 +239,18 @@ impl HassClient {
 
         Ok(())
     }
+
+    pub async fn advise_hass_of_device_metadata(
+        &self,
+        device: &ServiceDevice,
+        state: &StateHandle,
+    ) -> anyhow::Result<()> {
+        let mut entities = EntityList::new();
+        enumerate_entities_for_device(device, state, &mut entities).await?;
+        entities.publish_config(state, self).await?;
+
+        Ok(())
+    }
 }
 
 pub fn topic_safe_string(s: &str) -> String {
