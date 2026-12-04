@@ -183,10 +183,15 @@ fn load_quirks() -> HashMap<String, Quirk> {
             .with_iot_api_support(true)
             .with_rgb()
             .with_brightness(),
-        // H60A1 Govee Ceiling Light has a color temperature range of 2200K - 6500K
-        // Without this quirk, the LAN API fallback reports (2000, 9000) which causes issues
+        // H60A1 Govee Ceiling Light has a color temperature range of 2200K - 6500K.
+        // Keep discovered LAN endpoints first, but use the Platform API for devices
+        // without LAN discovery: the IoT command path did not produce device replies.
+        // Without this quirk, the LAN API fallback reports (2000, 9000),
+        // which causes issues.
         // <https://github.com/wez/govee2mqtt/pull/502>
-        Quirk::lan_api_capable_light("H60A1", CEILING).with_color_temp_range(2200, 6500),
+        Quirk::lan_api_capable_light("H60A1", CEILING)
+            .with_color_temp_range(2200, 6500)
+            .with_iot_api_support(false),
         // Color temperature is more restrictive than the fallback range
         // <https://github.com/wez/govee2mqtt/issues/511>
         Quirk::lan_api_capable_light("H6022", BULB).with_color_temp_range(2700, 6500),
@@ -355,4 +360,18 @@ fn load_quirks() -> HashMap<String, Quirk> {
 
 pub fn resolve_quirk(sku: &str) -> Option<&'static Quirk> {
     QUIRKS.get(sku)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn h60a1_uses_lan_when_available_and_platform_fallback_without_iot() {
+        let quirk = resolve_quirk("H60A1").expect("H60A1 quirk should exist");
+
+        assert!(quirk.lan_api_capable);
+        assert!(!quirk.iot_api_supported);
+        assert_eq!(quirk.color_temp_range, Some((2200, 6500)));
+    }
 }

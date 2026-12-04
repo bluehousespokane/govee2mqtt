@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.03-h7105.32
+
+- Route H60A1 lights without a discovered LAN endpoint through the Platform API.
+- Keep H60A1 devices with a discovered LAN endpoint on local control.
+
 ## 2026.12.03-h7105.31
 
 - Keep the addon release formatter check passing.
