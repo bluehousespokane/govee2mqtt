@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.03-h7105.34
+
+- Fall back to cloud control when a LAN command fails or receives no matching status reply.
+- Report LAN command timeouts as failures instead of treating them as successful controls.
+
 ## 2026.12.03-h7105.33
 
 - Republish Home Assistant device metadata when LAN discovery changes a device's transport label.
