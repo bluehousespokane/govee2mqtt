@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.03-h7105.35
+
+- Treat LAN command timeouts as failures and fall back to cloud controls when available.
+- Refresh and confirm the Platform API state after a cloud fallback.
+
 ## 2026.12.03-h7105.34
 
 - Fall back to cloud control when a LAN command fails or receives no matching status reply.

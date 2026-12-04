@@ -6,7 +6,7 @@ use crate::ble::{
 use crate::lan_api::{Client as LanClient, DeviceStatus as LanDeviceStatus, LanDevice};
 use crate::platform_api::{DeviceCapability, DeviceType, GoveeApiClient};
 use crate::service::coordinator::Coordinator;
-use crate::service::device::Device;
+use crate::service::device::{Device, DeviceState};
 use crate::service::hass::{topic_safe_id, HassClient};
 use crate::service::iot::IotClient;
 use crate::temperature::{TemperatureScale, TemperatureValue};
@@ -283,11 +283,43 @@ impl State {
                 if accepted {
                     Ok(())
                 } else {
-                    anyhow::bail!("LAN API did not confirm the requested state for {device}")
+                    anyhow::bail!(
+                        "LAN API did not confirm the requested state for model {}",
+                        device.sku
+                    )
                 }
             }
             None => anyhow::bail!("no lan client"),
         }
+    }
+
+    async fn confirm_platform_state_after_lan_fallback<F: Fn(&DeviceState) -> bool>(
+        self: &Arc<Self>,
+        device: &Device,
+        acceptor: F,
+    ) -> anyhow::Result<()> {
+        for attempt in 1..=3 {
+            // Platform state can lag behind the control response for several seconds.
+            sleep(Duration::from_secs(5)).await;
+            if !self.poll_platform_api(device).await? {
+                anyhow::bail!("Platform API did not provide state for {device}");
+            }
+
+            let state = self
+                .device_by_id(&device.id)
+                .await
+                .and_then(|device| device.compute_http_device_state())
+                .ok_or_else(|| anyhow::anyhow!("Platform API state is unavailable for {device}"))?;
+            if acceptor(&state) {
+                return Ok(());
+            }
+
+            log::warn!(
+                "Platform API has not confirmed the requested state for {device} after attempt {attempt}"
+            );
+        }
+
+        anyhow::bail!("Platform API did not confirm the requested state for {device}")
     }
 
     pub async fn device_control<V: Into<JsonValue>>(
@@ -362,6 +394,12 @@ impl State {
                     .set_toggle_state(info, instance_name, on)
                     .await
                     .context("Platform API light control")?;
+                if lan_error.is_some() {
+                    self.confirm_platform_state_after_lan_fallback(device, |state| {
+                        state.light_on == Some(on)
+                    })
+                    .await?;
+                }
                 return Ok(());
             }
         }
@@ -413,6 +451,10 @@ impl State {
                     .set_power_state(info, on)
                     .await
                     .context("Platform API power control")?;
+                if lan_error.is_some() {
+                    self.confirm_platform_state_after_lan_fallback(device, |state| state.on == on)
+                        .await?;
+                }
                 return Ok(());
             }
         }
@@ -475,6 +517,12 @@ impl State {
                     .set_brightness(info, percent)
                     .await
                     .context("Platform API brightness control")?;
+                if lan_error.is_some() {
+                    self.confirm_platform_state_after_lan_fallback(device, |state| {
+                        state.brightness == percent
+                    })
+                    .await?;
+                }
                 return Ok(());
             }
         }
