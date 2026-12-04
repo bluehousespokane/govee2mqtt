@@ -76,7 +76,24 @@ impl EntityInstance for DeviceLight {
             .await
             .expect("device to exist");
 
-        match device.device_state() {
+        // H7129 AWS IoT updates carry purifier state but may omit
+        // nightlightToggle. Prefer the newest source that actually reports the
+        // light state so a newer fan-only update does not become a false OFF.
+        let device_state = if device.sku == "H7129" {
+            [
+                device.compute_lan_device_state(),
+                device.compute_http_device_state(),
+                device.compute_iot_device_state(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|state| state.light_on.is_some())
+            .max_by(|a, b| a.updated.cmp(&b.updated))
+        } else {
+            device.device_state()
+        };
+
+        match device_state {
             Some(device_state) => {
                 log::trace!("LightConfig::notify_state: state is {device_state:?}");
 
@@ -113,6 +130,11 @@ impl EntityInstance for DeviceLight {
                     .await
             }
             None => {
+                if device.sku == "H7129" {
+                    // Keep the MQTT light unknown until a source reports the
+                    // nightlight state; do not synthesize OFF for this device.
+                    return Ok(());
+                }
                 // TODO: mark as unavailable or something? Don't
                 // want to prevent attempting to control it though,
                 // as that could cause it to wake up.

@@ -543,8 +543,9 @@ impl H5086PowerReading {
             matches!(data[0], 0xaa | 0xee) && data[1] == 0x19,
             "not an H5086 power reading"
         );
+        // Some H5086 firmware sends AA 19 meter reports with a zero trailer.
         anyhow::ensure!(
-            calculate_checksum(&data[..19]) == data[19],
+            calculate_checksum(&data[..19]) == data[19] || (data[0] == 0xaa && data[19] == 0),
             "invalid H5086 packet checksum"
         );
 
@@ -1220,6 +1221,32 @@ mod test {
             .power_factor_percent(),
             100
         );
+    }
+
+    #[test]
+    fn decode_h5086_power_reading_with_zero_trailer() {
+        let mut packet = [
+            0xaa, 0x19, 0x00, 0x06, 0x54, 0x00, 0x15, 0x6f, 0x2e, 0x6b, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+        let reading = GoveeBlePacket::H5086PowerReading(H5086PowerReading {
+            powered_on_seconds: 1620,
+            energy_deci_watt_hours: 5487,
+            voltage_centivolts: 11883,
+            current_centi_amps: 0,
+            power_centi_watts: 0,
+            power_factor_percent: 0,
+        });
+
+        assert_eq!(MGR.decode_for_sku("H5086", &packet), reading);
+        packet[19] = calculate_checksum(&packet[..19]);
+        assert_eq!(MGR.decode_for_sku("H5086", &packet), reading);
+        packet[19] ^= 1;
+        assert!(H5086PowerReading::decode(&packet).is_err());
+
+        packet[0] = 0xee;
+        packet[19] = 0;
+        assert!(H5086PowerReading::decode(&packet).is_err());
     }
 
     #[test]

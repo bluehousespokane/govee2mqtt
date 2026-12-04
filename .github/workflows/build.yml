@@ -24,7 +24,20 @@ env:
   IMAGE: ghcr.io/bluehousespokane/govee2mqtt
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Run tests
+        run: cargo test --all -- --show-output
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
   build:
+    needs:
+      - test
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

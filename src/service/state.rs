@@ -6,7 +6,7 @@ use crate::ble::{
 use crate::lan_api::{Client as LanClient, DeviceStatus as LanDeviceStatus, LanDevice};
 use crate::platform_api::{DeviceCapability, DeviceType, GoveeApiClient};
 use crate::service::coordinator::Coordinator;
-use crate::service::device::Device;
+use crate::service::device::{Device, DeviceState};
 use crate::service::hass::{topic_safe_id, HassClient};
 use crate::service::iot::IotClient;
 use crate::temperature::{TemperatureScale, TemperatureValue};
@@ -267,9 +267,10 @@ impl State {
         match self.get_lan_client().await {
             Some(client) => {
                 let deadline = Instant::now() + Duration::from_secs(5);
+                let mut accepted = false;
                 while Instant::now() <= deadline {
                     let status = client.query_status(device).await?;
-                    let accepted = (acceptor)(&status);
+                    accepted = acceptor(&status);
                     self.device_mut(&device.sku, &device.device)
                         .await
                         .set_lan_device_status(status);
@@ -279,10 +280,46 @@ impl State {
                     sleep(Duration::from_millis(100)).await;
                 }
                 self.notify_of_state_change(&device.device).await?;
-                Ok(())
+                if accepted {
+                    Ok(())
+                } else {
+                    anyhow::bail!(
+                        "LAN API did not confirm the requested state for model {}",
+                        device.sku
+                    )
+                }
             }
             None => anyhow::bail!("no lan client"),
         }
+    }
+
+    async fn confirm_platform_state_after_lan_fallback<F: Fn(&DeviceState) -> bool>(
+        self: &Arc<Self>,
+        device: &Device,
+        acceptor: F,
+    ) -> anyhow::Result<()> {
+        for attempt in 1..=3 {
+            // Platform state can lag behind the control response for several seconds.
+            sleep(Duration::from_secs(5)).await;
+            if !self.poll_platform_api(device).await? {
+                anyhow::bail!("Platform API did not provide state for {device}");
+            }
+
+            let state = self
+                .device_by_id(&device.id)
+                .await
+                .and_then(|device| device.compute_http_device_state())
+                .ok_or_else(|| anyhow::anyhow!("Platform API state is unavailable for {device}"))?;
+            if acceptor(&state) {
+                return Ok(());
+            }
+
+            log::warn!(
+                "Platform API has not confirmed the requested state for {device} after attempt {attempt}"
+            );
+        }
+
+        anyhow::bail!("Platform API did not confirm the requested state for {device}")
     }
 
     pub async fn device_control<V: Into<JsonValue>>(
@@ -321,18 +358,30 @@ impl State {
                 )
             })?;
 
+        let mut lan_error = None;
         if let Some(lan_dev) = &device.lan_device {
             log::info!("Using LAN API to set {device} light power state");
-            lan_dev.send_turn(on).await?;
-            self.poll_lan_api(lan_dev, |status| status.on == on).await?;
-            return Ok(());
+            let result = async {
+                lan_dev.send_turn(on).await?;
+                self.poll_lan_api(lan_dev, |status| status.on == on).await
+            }
+            .await;
+            match result {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    log::warn!("LAN control failed for {device}; trying cloud control: {error:#}");
+                    lan_error = Some(error);
+                }
+            }
         }
 
         if device.iot_api_supported() {
             if let Some(iot) = self.get_iot_client().await {
                 if let Some(info) = &device.undoc_device_info {
                     log::info!("Using IoT API to set {device} light power state");
-                    iot.set_power_state(&info.entry, on).await?;
+                    iot.set_power_state(&info.entry, on)
+                        .await
+                        .context("IoT API power control")?;
                     return Ok(());
                 }
             }
@@ -341,11 +390,23 @@ impl State {
         if let Some(client) = self.get_platform_client().await {
             if let Some(info) = &device.http_device_info {
                 log::info!("Using Platform API to set {device} light {instance_name} state");
-                client.set_toggle_state(info, instance_name, on).await?;
+                client
+                    .set_toggle_state(info, instance_name, on)
+                    .await
+                    .context("Platform API light control")?;
+                if lan_error.is_some() {
+                    self.confirm_platform_state_after_lan_fallback(device, |state| {
+                        state.light_on == Some(on)
+                    })
+                    .await?;
+                }
                 return Ok(());
             }
         }
 
+        if let Some(error) = lan_error {
+            return Err(error).context(format!("cloud fallback unavailable for {device}"));
+        }
         anyhow::bail!("Unable to control light power state for {device}");
     }
 
@@ -354,18 +415,30 @@ impl State {
         device: &Device,
         on: bool,
     ) -> anyhow::Result<()> {
+        let mut lan_error = None;
         if let Some(lan_dev) = &device.lan_device {
             log::info!("Using LAN API to set {device} power state");
-            lan_dev.send_turn(on).await?;
-            self.poll_lan_api(lan_dev, |status| status.on == on).await?;
-            return Ok(());
+            let result = async {
+                lan_dev.send_turn(on).await?;
+                self.poll_lan_api(lan_dev, |status| status.on == on).await
+            }
+            .await;
+            match result {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    log::warn!("LAN control failed for {device}; trying cloud control: {error:#}");
+                    lan_error = Some(error);
+                }
+            }
         }
 
         if device.iot_api_supported() {
             if let Some(iot) = self.get_iot_client().await {
                 if let Some(info) = &device.undoc_device_info {
                     log::info!("Using IoT API to set {device} power state");
-                    iot.set_power_state(&info.entry, on).await?;
+                    iot.set_power_state(&info.entry, on)
+                        .await
+                        .context("IoT API power control")?;
                     return Ok(());
                 }
             }
@@ -374,11 +447,21 @@ impl State {
         if let Some(client) = self.get_platform_client().await {
             if let Some(info) = &device.http_device_info {
                 log::info!("Using Platform API to set {device} power state");
-                client.set_power_state(info, on).await?;
+                client
+                    .set_power_state(info, on)
+                    .await
+                    .context("Platform API power control")?;
+                if lan_error.is_some() {
+                    self.confirm_platform_state_after_lan_fallback(device, |state| state.on == on)
+                        .await?;
+                }
                 return Ok(());
             }
         }
 
+        if let Some(error) = lan_error {
+            return Err(error).context(format!("cloud fallback unavailable for {device}"));
+        }
         anyhow::bail!("Unable to control power state for {device}");
     }
 
@@ -397,19 +480,31 @@ impl State {
             return Ok(());
         }
 
+        let mut lan_error = None;
         if let Some(lan_dev) = &device.lan_device {
             log::info!("Using LAN API to set {device} brightness");
-            lan_dev.send_brightness(percent).await?;
-            self.poll_lan_api(lan_dev, |status| status.brightness == percent)
-                .await?;
-            return Ok(());
+            let result = async {
+                lan_dev.send_brightness(percent).await?;
+                self.poll_lan_api(lan_dev, |status| status.brightness == percent)
+                    .await
+            }
+            .await;
+            match result {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    log::warn!("LAN control failed for {device}; trying cloud control: {error:#}");
+                    lan_error = Some(error);
+                }
+            }
         }
 
         if device.iot_api_supported() {
             if let Some(iot) = self.get_iot_client().await {
                 if let Some(info) = &device.undoc_device_info {
                     log::info!("Using IoT API to set {device} brightness");
-                    iot.set_brightness(&info.entry, percent).await?;
+                    iot.set_brightness(&info.entry, percent)
+                        .await
+                        .context("IoT API brightness control")?;
                     return Ok(());
                 }
             }
@@ -418,9 +513,21 @@ impl State {
         if let Some(client) = self.get_platform_client().await {
             if let Some(info) = &device.http_device_info {
                 log::info!("Using Platform API to set {device} brightness");
-                client.set_brightness(info, percent).await?;
+                client
+                    .set_brightness(info, percent)
+                    .await
+                    .context("Platform API brightness control")?;
+                if lan_error.is_some() {
+                    self.confirm_platform_state_after_lan_fallback(device, |state| {
+                        state.brightness == percent
+                    })
+                    .await?;
+                }
                 return Ok(());
             }
+        }
+        if let Some(error) = lan_error {
+            return Err(error).context(format!("cloud fallback unavailable for {device}"));
         }
         anyhow::bail!("Unable to control brightness for {device}");
     }
@@ -852,6 +959,22 @@ impl State {
 
         if let Some(hass) = self.get_hass_client().await {
             hass.advise_hass_of_light_state(&canonical_device, self)
+                .await?;
+        }
+
+        Ok(())
+    }
+
+    pub async fn notify_of_device_metadata_change(
+        self: &Arc<Self>,
+        device_id: &str,
+    ) -> anyhow::Result<()> {
+        let Some(canonical_device) = self.device_by_id(device_id).await else {
+            anyhow::bail!("cannot find device {device_id}!?");
+        };
+
+        if let Some(hass) = self.get_hass_client().await {
+            hass.advise_hass_of_device_metadata(&canonical_device, self)
                 .await?;
         }
 

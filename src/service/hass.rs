@@ -3,12 +3,12 @@ use crate::hass_mqtt::enumerator::{enumerate_all_entites, enumerate_entities_for
 use crate::hass_mqtt::fan::{
     mqtt_h7105_auto_control, mqtt_h7105_oscillation, mqtt_h7105_oscillation_angle,
     mqtt_h7105_oscillation_speed, mqtt_h7105_oscillation_symmetric, mqtt_h7105_power,
-    mqtt_h7105_preset, mqtt_h7105_speed,
+    mqtt_h7105_preset, mqtt_h7105_speed, mqtt_h7129_power, mqtt_h7129_preset, mqtt_h7129_speed,
 };
 use crate::hass_mqtt::humidifier::{mqtt_device_set_work_mode, mqtt_humidifier_set_target};
 use crate::hass_mqtt::instance::EntityList;
 use crate::hass_mqtt::number::mqtt_number_command;
-use crate::hass_mqtt::select::mqtt_set_mode_scene;
+use crate::hass_mqtt::select::{mqtt_h7129_nightlight_scene, mqtt_set_mode_scene};
 use crate::lan_api::DeviceColor;
 use crate::opt_env_var;
 use crate::platform_api::{from_json, DeviceType};
@@ -236,6 +236,18 @@ impl HassClient {
         let mut entities = EntityList::new();
         enumerate_entities_for_device(device, state, &mut entities).await?;
         entities.notify_state(self).await?;
+
+        Ok(())
+    }
+
+    pub async fn advise_hass_of_device_metadata(
+        &self,
+        device: &ServiceDevice,
+        state: &StateHandle,
+    ) -> anyhow::Result<()> {
+        let mut entities = EntityList::new();
+        enumerate_entities_for_device(device, state, &mut entities).await?;
+        entities.publish_config(state, self).await?;
 
         Ok(())
     }
@@ -591,6 +603,21 @@ async fn run_mqtt_loop(
             .await?;
         router
             .route("gv2mqtt/fan/:id/command", mqtt_h7105_power)
+            .await?;
+        router
+            .route("gv2mqtt/h7129/fan/:id/command", mqtt_h7129_power)
+            .await?;
+        router
+            .route("gv2mqtt/h7129/fan/:id/speed/command", mqtt_h7129_speed)
+            .await?;
+        router
+            .route("gv2mqtt/h7129/fan/:id/preset/command", mqtt_h7129_preset)
+            .await?;
+        router
+            .route(
+                "gv2mqtt/h7129/:id/nightlight-scene/command",
+                mqtt_h7129_nightlight_scene,
+            )
             .await?;
         router
             .route("gv2mqtt/fan/:id/speed/command", mqtt_h7105_speed)

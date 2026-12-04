@@ -259,10 +259,21 @@ impl ServeCommand {
             tokio::spawn(async move {
                 while let Some(lan_device) = scan.recv().await {
                     log::trace!("LAN disco: {lan_device:?}");
-                    state
+                    let transport_changed = state
                         .device_mut(&lan_device.sku, &lan_device.device)
                         .await
                         .set_lan_device(lan_device.clone());
+                    if transport_changed {
+                        if let Err(err) = state
+                            .notify_of_device_metadata_change(&lan_device.device)
+                            .await
+                        {
+                            log::warn!(
+                                "Could not refresh Home Assistant transport metadata for {}: {err:#}",
+                                lan_device.sku
+                            );
+                        }
+                    }
 
                     let state = state.clone();
                     let client = client.clone();
