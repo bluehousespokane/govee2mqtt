@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.03-h7105.30
+
+- Show the primary LAN or cloud transport in each Govee device's model name.
+- Preserve the unmodified SKU as Home Assistant's model ID.
+
 ## 2026.12.02-h7105.29
 
 - Decode H5086 power readings from firmware that sends a zero trailer on AA 19 reports.
