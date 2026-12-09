@@ -207,10 +207,12 @@ pub async fn mqtt_h7129_nightlight_scene(
 
 impl SceneModeSelect {
     pub async fn new(device: &ServiceDevice, state: &StateHandle) -> anyhow::Result<Option<Self>> {
-        let scenes = state.device_list_scenes(device).await?;
-        if scenes.is_empty() {
+        let Some(scenes) = optional_scenes(
+            state.device_list_scenes(device).await,
+            &device.to_string(),
+        ) else {
             return Ok(None);
-        }
+        };
 
         let command_topic = format!("gv2mqtt/{id}/set-mode-scene", id = topic_safe_id(device));
         let state_topic = format!("gv2mqtt/{id}/notify-mode-scene", id = topic_safe_id(device));
@@ -236,6 +238,49 @@ impl SceneModeSelect {
             device_id: device.id.to_string(),
             state: state.clone(),
         }))
+    }
+}
+
+fn optional_scenes(
+    result: anyhow::Result<Vec<String>>,
+    device: &str,
+) -> Option<Vec<String>> {
+    match result {
+        Ok(scenes) if !scenes.is_empty() => Some(scenes),
+        Ok(_) => None,
+        Err(err) => {
+            log::warn!("Unable to list optional scenes for {device}: {err:#}");
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod scene_mode_select_tests {
+    use super::*;
+
+    #[test]
+    fn omits_selector_when_scene_lookup_fails() {
+        let scenes = optional_scenes(Err(anyhow::anyhow!("invalid scene response")), "DreamView");
+
+        assert_eq!(scenes, None);
+    }
+
+    #[test]
+    fn omits_selector_when_scene_list_is_empty() {
+        let scenes = optional_scenes(Ok(Vec::new()), "DreamView");
+
+        assert_eq!(scenes, None);
+    }
+
+    #[test]
+    fn keeps_valid_scene_options() {
+        let scenes = optional_scenes(
+            Ok(vec!["Sunrise".to_string(), "Sunset".to_string()]),
+            "Bedroom Light",
+        );
+
+        assert_eq!(scenes, Some(vec!["Sunrise".to_string(), "Sunset".to_string()]));
     }
 }
 

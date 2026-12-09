@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08-h7105.36
+
+- Keep Home Assistant discovery available when an optional device scene lookup fails.
+
 ## 2026.12.03-h7105.35
 
 - Treat LAN command timeouts as failures and fall back to cloud controls when available.
