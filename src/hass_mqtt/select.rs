@@ -207,10 +207,9 @@ pub async fn mqtt_h7129_nightlight_scene(
 
 impl SceneModeSelect {
     pub async fn new(device: &ServiceDevice, state: &StateHandle) -> anyhow::Result<Option<Self>> {
-        let Some(scenes) = optional_scenes(
-            state.device_list_scenes(device).await,
-            &device.to_string(),
-        ) else {
+        let Some(scenes) =
+            optional_scenes(state.device_list_scenes(device).await, &device.to_string())
+        else {
             return Ok(None);
         };
 
@@ -241,10 +240,7 @@ impl SceneModeSelect {
     }
 }
 
-fn optional_scenes(
-    result: anyhow::Result<Vec<String>>,
-    device: &str,
-) -> Option<Vec<String>> {
+fn optional_scenes(result: anyhow::Result<Vec<String>>, device: &str) -> Option<Vec<String>> {
     match result {
         Ok(scenes) if !scenes.is_empty() => Some(scenes),
         Ok(_) => None,
@@ -280,7 +276,10 @@ mod scene_mode_select_tests {
             "Bedroom Light",
         );
 
-        assert_eq!(scenes, Some(vec!["Sunrise".to_string(), "Sunset".to_string()]));
+        assert_eq!(
+            scenes,
+            Some(vec!["Sunrise".to_string(), "Sunset".to_string()])
+        );
     }
 }
 
