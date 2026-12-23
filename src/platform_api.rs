@@ -230,7 +230,13 @@ impl GoveeApiClient {
         let mut result = vec![];
 
         let scene_caps = self.get_device_scenes(device).await?;
-        let diy_caps = self.get_device_diy_scenes(device).await?;
+        let diy_caps = match self.get_device_diy_scenes(device).await {
+            Ok(caps) => caps,
+            Err(err) => {
+                log::warn!("get_device_diy_scenes failed for {}: {err:#}", device.sku);
+                vec![]
+            }
+        };
         let undoc_caps =
             match GoveeUndocumentedApi::synthesize_platform_api_scene_list(&device.sku).await {
                 Ok(caps) => caps,

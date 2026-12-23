@@ -537,8 +537,16 @@ impl State {
         device: &Device,
         kelvin: u32,
     ) -> anyhow::Result<()> {
+        if kelvin == 0 {
+            anyhow::bail!("Color temperature must be greater than zero");
+        }
+        let kelvin = device
+            .get_color_temperature_range()
+            .filter(|(min, max)| min > &0 && min <= max)
+            .map(|(min, max)| kelvin.clamp(min, max))
+            .unwrap_or(kelvin);
         if let Some(lan_dev) = &device.lan_device {
-            log::info!("Using LAN API to set {device} color temperature");
+            log::info!("Using LAN API to set {device} color temperature to {kelvin} K");
             lan_dev.send_color_temperature_kelvin(kelvin).await?;
             self.poll_lan_api(lan_dev, |status| status.color_temperature_kelvin == kelvin)
                 .await?;

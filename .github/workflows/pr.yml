@@ -4,6 +4,9 @@ on:
   pull_request:
     branches:
       - main
+  push:
+    branches:
+      - codex/govee-lighting-reliability-38
 
 env:
   CARGO_TERM_COLOR: always
