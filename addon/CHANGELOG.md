@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.22-h7105.38
+
+- Clamp color temperature commands to the device's supported range and reject zero-Kelvin requests.
+- Preserve fresh LAN power state when a routine Platform API poll reports stale power. Accept cloud fallback state after it is confirmed.
+- Keep ordinary device scenes available when the optional DIY-scene lookup fails.
+
 ## 2026.12.08-h7105.36
 
 - Keep Home Assistant discovery available when an optional device scene lookup fails.
