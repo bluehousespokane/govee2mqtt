@@ -41,6 +41,7 @@ pub struct Device {
 
     pub http_device_state: Option<HttpDeviceState>,
     pub last_http_device_state_update: Option<DateTime<Utc>>,
+    pub last_cloud_fallback_confirmation: Option<DateTime<Utc>>,
 
     pub undoc_device_info: Option<UndocDeviceInfo>,
     pub last_undoc_device_info_update: Option<DateTime<Utc>>,
@@ -486,7 +487,32 @@ impl Device {
 
         candidates.sort_by(|a, b| a.updated.cmp(&b.updated));
 
-        candidates.pop()
+        let mut selected = candidates.pop()?;
+        if let (Some(lan), Some(lan_updated)) = (
+            self.compute_lan_device_state(),
+            self.last_lan_device_status_update,
+        ) {
+            let lan_is_fresh =
+                Utc::now().signed_duration_since(lan_updated) <= chrono::Duration::seconds(90);
+            let cloud_fallback_confirmed = self
+                .last_cloud_fallback_confirmation
+                .map(|confirmed| confirmed > lan_updated)
+                .unwrap_or(false);
+            if self.device_type() == DeviceType::Light
+                && lan_is_fresh
+                && !cloud_fallback_confirmed
+                && selected.source == "Platform API"
+                && selected.on != lan.on
+            {
+                selected.on = lan.on;
+                selected.light_on = lan.light_on;
+            }
+        }
+        Some(selected)
+    }
+
+    pub fn confirm_cloud_fallback(&mut self) {
+        self.last_cloud_fallback_confirmation = Some(Utc::now());
     }
 
     /// Records the active scene name

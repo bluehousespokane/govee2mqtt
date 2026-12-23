@@ -311,6 +311,9 @@ impl State {
                 .and_then(|device| device.compute_http_device_state())
                 .ok_or_else(|| anyhow::anyhow!("Platform API state is unavailable for {device}"))?;
             if acceptor(&state) {
+                self.device_mut(&device.sku, &device.id)
+                    .await
+                    .confirm_cloud_fallback();
                 return Ok(());
             }
 
